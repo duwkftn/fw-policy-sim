@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>방화벽 정책 패킷 시뮬레이터</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#fff; --ink:#1c2330; --muted:#5f6b7c; --line:#dfe3ea; --soft:#eef1f5;
+  --accent:#2457c5; --accent-soft:#e3ebfb;
+  --allow:#2f7d4f; --allow-bg:#e4f2e8; --deny:#c62f28; --deny-bg:#fde8e7; --warn:#a46a00; --warn-bg:#fdf1d8; --info:#2457c5; --info-bg:#e3ebfb;
+  --z-net:#fbe9e7; --z-dmz:#fff4dc; --z-in:#e6f0ff; --z-dev:#ece8fb; --host:#ffffff; --host-line:#8a96a8;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#12161d; --panel:#1a2029; --ink:#e4e8ee; --muted:#9aa5b5; --line:#2c3440; --soft:#222a35;
+    --accent:#7aa2ff; --accent-soft:#22304d;
+    --allow:#5cc488; --allow-bg:#173022; --deny:#ff7b73; --deny-bg:#3a1d1c; --warn:#f0bd55; --warn-bg:#3a2e14; --info:#7aa2ff; --info-bg:#22304d;
+    --z-net:#2e1f1d; --z-dmz:#2e2818; --z-in:#1b2638; --z-dev:#251f36; --host:#222a35; --host-line:#6b778a;
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}
+header.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+header.top h1{font-size:18px;margin:0}
+.sub{color:var(--muted);font-size:12px}
+.btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{font:inherit;font-size:13px;padding:6px 11px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+input,select{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 6px}
+.wrap{padding:16px 20px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:14px;align-items:start}
+@media (max-width:1150px){.layout{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px}
+.muted{color:var(--muted)} .small{font-size:12px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}
+th{color:var(--muted);font-weight:600;font-size:12px;white-space:nowrap}
+td input,td select{width:100%}
+#topo{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.zone-label{font-size:13px;font-weight:700;fill:var(--ink)} .zone-cidr{font-size:10px;fill:var(--muted)}
+.host rect{fill:var(--host);stroke:var(--host-line);stroke-width:1.2}
+.host text{font-size:10.5px;fill:var(--ink)} .host .ip{fill:var(--muted);font-size:9.5px}
+.host.src rect{stroke:var(--accent);stroke-width:2.5} .host.dst rect{stroke:var(--accent);stroke-width:2.5;stroke-dasharray:4 2}
+.link{stroke:var(--line);stroke-width:3}
+.fw rect{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+.fw text{font-size:12px;font-weight:700;fill:var(--ink)}
+.fw.allow rect{stroke:var(--allow);stroke-width:3} .fw.deny rect{stroke:var(--deny);stroke-width:3}
+.pkt{fill:var(--accent);stroke:var(--panel);stroke-width:2}
+.xmark{stroke:var(--deny);stroke-width:5;stroke-linecap:round}
+.sender{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px;margin-top:10px}
+.sender label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted)}
+.result{margin-top:10px;padding:10px 12px;border-radius:8px;font-weight:600;background:var(--soft)}
+.result.allow{background:var(--allow-bg);color:var(--allow)} .result.deny{background:var(--deny-bg);color:var(--deny)}
+tr.ev-scan td{background:var(--accent-soft)}
+tr.ev-miss td{opacity:.55}
+tr.ev-hit-allow td{background:var(--allow-bg)} tr.ev-hit-deny td{background:var(--deny-bg)}
+.why{font-size:11px;color:var(--muted);white-space:nowrap}
+#rules td:first-child{min-width:92px}
+.badge{display:inline-block;padding:1px 8px;border-radius:9px;font-size:12px;font-weight:600;white-space:nowrap}
+.b-allow{color:var(--allow);background:var(--allow-bg)} .b-deny{color:var(--deny);background:var(--deny-bg)}
+.sev-오류{color:var(--deny);background:var(--deny-bg)} .sev-경고{color:var(--warn);background:var(--warn-bg)} .sev-정보{color:var(--info);background:var(--info-bg)}
+.meta{display:flex;flex-wrap:wrap;gap:8px 14px;margin-bottom:8px}
+.meta label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted)}
+.tok-bad{border-color:var(--deny)!important;background:var(--deny-bg)}
+tr.flag td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+tr.flag-err td:first-child{box-shadow:inset 3px 0 0 var(--deny)}
+.findings li{margin-bottom:6px}
+.note{background:var(--soft);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--muted);margin-top:8px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:.95}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div><h1>방화벽 정책 패킷 시뮬레이터</h1>
+    <div class="sub">인터넷 · DMZ · 내부망 · 개발/운영망 — 정책표 편집 → 패킷 전송 → 몇 번 규칙에 걸리는지 애니메이션 · 정책 점검 · 변경 이력 (기준 문서: spec.md)</div></div>
+  <div class="btns">
+    <button id="bBase">기본 예제 (5행)</button>
+    <button id="bPractice">점검 연습 예제 (8행)</button>
+    <button id="bReset">전체 초기화</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="layout">
+    <div>
+      <div class="card">
+        <h2>구성도</h2>
+        <svg id="topo" viewBox="0 0 760 470" role="img" aria-label="네 구역과 방화벽 구성도"></svg>
+        <div class="sender">
+          <label>출발지<select id="pSrc"></select></label>
+          <label>출발지 IP<input id="pSrcIp" class="mono"></label>
+          <label>목적지<select id="pDst"></select></label>
+          <label>목적지 IP<input id="pDstIp" class="mono"></label>
+          <label>프로토콜<select id="pProto"><option>TCP</option><option>UDP</option><option>ICMP</option></select></label>
+          <label>목적지 포트<input id="pPort" type="number" min="0" max="65535" value="443"></label>
+          <label>애니메이션 속도<select id="pSpeed"><option value="1.6">느리게</option><option value="1" selected>보통</option><option value="0.5">빠르게</option></select></label>
+          <label>&nbsp;<button id="bSend" class="primary">패킷 보내기</button></label>
+        </div>
+        <div class="result" id="result">출발지·목적지·포트를 정하고 패킷을 보내 보세요.</div>
+        <div class="btns small" style="margin-top:8px"><span class="muted">빠른 예시:</span>
+          <button data-q="외부 사용자|웹서버|TCP|443">인터넷 → 웹 443</button>
+          <button data-q="외부 사용자|DB서버|TCP|3306">인터넷 → DB 3306</button>
+          <button data-q="웹서버|DB서버|TCP|3306">웹 → DB 3306</button>
+          <button data-q="업무PC|외부 사용자|TCP|80">업무PC → 인터넷 80</button>
+          <button data-q="개발서버|웹서버|TCP|22">개발 → 웹 22</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>전송 기록</h2>
+        <div class="scroll"><table id="sendLog"></table></div>
+      </div>
+      <div class="card">
+        <h2>호스트 <span class="small muted">구역은 IP로 자동 결정</span></h2>
+        <div class="scroll"><table id="hosts"></table></div>
+        <div class="btns" style="margin-top:8px"><button id="bAddHost">+ 호스트 추가</button></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>정책표 <span class="small muted">위에서부터 처음 일치하는 규칙 적용 · 없으면 암묵적 차단</span></h2>
+        <div class="meta">
+          <label>작업자<input id="who" placeholder="이름" style="width:120px"></label>
+          <label style="flex:1">변경 사유 (이후 변경에 함께 기록)<input id="why" placeholder="예: 신규 서비스 오픈 요청 #123"></label>
+        </div>
+        <div class="scroll"><table id="rules"></table></div>
+        <div class="btns" style="margin-top:8px"><button id="bAddRule">+ 규칙 추가</button><button id="bCheck" class="primary">정책점검</button></div>
+        <div id="findings" style="margin-top:10px"></div>
+        <div class="note">출발지·목적지: any, 구역 이름(인터넷, DMZ, 내부망, 개발/운영망), 호스트 이름, IP, CIDR을 쉼표로 나열 · 포트: 80 / 80,443 / 1024-65535 / any</div>
+        <datalist id="addrTokens"></datalist>
+      </div>
+      <div class="card">
+        <h2>정책 변경 이력 <span class="small muted" id="histCount"></span></h2>
+        <div class="btns" style="margin-bottom:8px"><button id="bHistCsv">CSV 내보내기</button><button id="bHistJson">JSON 내보내기</button></div>
+        <div class="scroll" style="max-height:420px;overflow-y:auto"><table id="history"></table></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script id="core">
+'use strict';
+/* ============ 핵심 로직 (DOM 없음 · node에서 테스트 가능) ============ */
+const MAXIP = 4294967295;
+const ip2n = s => { const m = String(s).trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/); if(!m || m.slice(1).some(x=>+x>255)) return null; return ((+m[1]<<24)>>>0) + (+m[2]<<16) + (+m[3]<<8) + +m[4]; };
+const n2ip = n => [n>>>24, (n>>>16)&255, (n>>>8)&255, n&255].join('.');
+function cidr(s){ const [b, bits] = String(s).split('/'); const n = ip2n(b); const k = +bits; if(n==null || !(k>=0 && k<=32) || bits==='' ) return null; const size = 2**(32-k); const lo = Math.floor(n/size)*size; return [lo, lo+size-1]; }
+const ZONES = [
+  {name:'DMZ', cidr:'10.10.10.0/24'},
+  {name:'내부망', cidr:'192.168.1.0/24'},
+  {name:'개발/운영망', cidr:'172.16.0.0/24'},
+];
+const ZONE_NAMES = ['인터넷', 'DMZ', '내부망', '개발/운영망'];
+function zoneOf(ipn){ for(const z of ZONES){ const [lo,hi] = cidr(z.cidr); if(ipn>=lo && ipn<=hi) return z.name; } return '인터넷'; }
+
+/* 구간 집합 연산 */
+function norm(iv){ const a = iv.filter(Boolean).map(x=>[x[0],x[1]]).sort((x,y)=>x[0]-y[0]); const out = []; for(const x of a){ const l = out[out.length-1]; if(l && x[0]<=l[1]+1) l[1] = Math.max(l[1], x[1]); else out.push(x); } return out; }
+function complement(iv, max){ const out = []; let cur = 0; for(const [lo,hi] of norm(iv)){ if(lo>cur) out.push([cur, lo-1]); cur = hi+1; } if(cur<=max) out.push([cur, max]); return out; }
+const ivCovers = (A, B) => B.every(([lo,hi]) => A.some(([a,b]) => a<=lo && hi<=b));
+const ivHits = (A, B) => A.some(([a,b]) => B.some(([lo,hi]) => a<=hi && lo<=b));
+const ivHas = (A, x) => A.some(([a,b]) => a<=x && x<=b);
+const zoneIv = name => name==='인터넷' ? complement(ZONES.map(z=>cidr(z.cidr)), MAXIP) : [cidr(ZONES.find(z=>z.name===name).cidr)];
+
+function parseAddr(str, hosts){
+  const toks = String(str||'').split(',').map(t=>t.trim()).filter(Boolean); const iv = [], bad = [];
+  if(!toks.length) return {iv:[], bad:['(빈 값)'], any:false};
+  for(const t of toks){
+    if(/^any$/i.test(t)) return {iv:[[0,MAXIP]], bad:[], any:true};
+    if(ZONE_NAMES.includes(t)){ iv.push(...zoneIv(t)); continue; }
+    const h = hosts.find(h=>h.name===t); if(h && ip2n(h.ip)!=null){ const n = ip2n(h.ip); iv.push([n,n]); continue; }
+    const n = ip2n(t); if(n!=null){ iv.push([n,n]); continue; }
+    const c = t.includes('/') ? cidr(t) : null; if(c){ iv.push(c); continue; }
+    bad.push(t);
+  }
+  return {iv:norm(iv), bad, any:false};
+}
+const PROTOS = ['TCP','UDP','ICMP'];
+function parseSvc(proto, ports){
+  const p = String(proto||'any').toUpperCase(); const protos = p==='ANY' ? PROTOS : PROTOS.includes(p) ? [p] : [];
+  const bad = protos.length ? [] : [proto]; let iv = [];
+  const s = String(ports||'').trim();
+  if(!s || /^any$/i.test(s)) iv = [[0,65535]];
+  else for(const part of s.split(/[,\s]+/).filter(Boolean)){ const m = part.match(/^(\d+)(?:-(\d+))?$/); if(m && +m[1]<=65535 && (!m[2] || (+m[2]<=65535 && +m[2]>=+m[1]))) iv.push([+m[1], m[2] ? +m[2] : +m[1]]); else bad.push(part); }
+  iv = norm(iv);
+  const map = {}; for(const x of protos) map[x] = x==='ICMP' ? [[0,65535]] : iv;
+  return {map, bad, any: p==='ANY' && iv.length===1 && iv[0][0]===0 && iv[0][1]===65535};
+}
+const svcCovers = (A, B) => Object.keys(B.map).every(p => A.map[p] && ivCovers(A.map[p], B.map[p]));
+const svcHits = (A, B) => Object.keys(B.map).some(p => A.map[p] && ivHits(A.map[p], B.map[p]));
+
+function compile(r, hosts){ const S = parseAddr(r.src, hosts), D = parseAddr(r.dst, hosts), V = parseSvc(r.proto, r.port); return {S, D, V, bad:[...S.bad, ...D.bad, ...V.bad]}; }
+const isDefaultDeny = (c, r) => c.S.any && c.D.any && c.V.any && r.action==='차단';
+
+/* 패킷 평가 (spec 3장) */
+function evaluate(rules, hosts, pkt){
+  const steps = []; let matched = null;
+  const s = ip2n(pkt.srcIp), d = ip2n(pkt.dstIp); const proto = String(pkt.proto).toUpperCase(); const port = proto==='ICMP' ? 0 : +pkt.port;
+  for(let i=0;i<rules.length;i++){
+    const r = rules[i], c = compile(r, hosts); const why = [];
+    if(c.bad.length){ steps.push({no:i+1, ok:false, why:['입력 오류']}); continue; }
+    if(!ivHas(c.S.iv, s)) why.push('출발지');
+    if(!ivHas(c.D.iv, d)) why.push('목적지');
+    if(!c.V.map[proto]) why.push('프로토콜'); else if(!ivHas(c.V.map[proto], port)) why.push('포트');
+    steps.push({no:i+1, ok:!why.length, why});
+    if(!why.length){ matched = i+1; break; }
+  }
+  const action = matched ? rules[matched-1].action : '차단';
+  return {steps, matched, action, implicit: !matched, srcZone: s!=null ? zoneOf(s) : null, dstZone: d!=null ? zoneOf(d) : null};
+}
+
+/* 정책 점검 (spec 4장) */
+function checkPolicy(rules, hosts){
+  const C = rules.map(r=>compile(r, hosts)); const F = [];
+  const covers = (a, b) => ivCovers(C[a].S.iv, C[b].S.iv) && ivCovers(C[a].D.iv, C[b].D.iv) && svcCovers(C[a].V, C[b].V);
+  const hits = (a, b) => ivHits(C[a].S.iv, C[b].S.iv) && ivHits(C[a].D.iv, C[b].D.iv) && svcHits(C[a].V, C[b].V);
+  C.forEach((c,i)=>{ if(c.bad.length) F.push({sev:'오류', type:'입력 오류', rules:[i+1], msg:`#${i+1} 알아볼 수 없는 값: ${c.bad.join(', ')}`}); });
+  const ok = i => !C[i].bad.length;
+  const dead = rules.map((_,j)=>ok(j) && rules.slice(0,j).some((_,i)=>ok(i) && covers(i,j)));
+  for(let j=0;j<rules.length;j++){ if(!ok(j)) continue;
+    for(let i=0;i<j;i++){ if(!ok(i)) continue;
+      const same = rules[i].action===rules[j].action; const jDef = isDefaultDeny(C[j], rules[j]);
+      if(covers(i, j)){
+        F.push(same ? {sev:'경고', type:'중복', rules:[i+1,j+1], msg:`#${j+1}(${rules[j].action})은 앞 규칙 #${i+1}에 완전히 포함되고 동작도 같아 적용될 일이 없습니다. 지워도 결과가 같습니다.`}
+                    : {sev:'오류', type:'섀도잉', rules:[i+1,j+1], msg:`#${j+1}(${rules[j].action})은 앞의 #${i+1}(${rules[i].action})에 완전히 가려져 절대 적용되지 않습니다. 의도한 동작이면 이 규칙을 #${i+1}보다 위로 옮기세요.`});
+        continue;
+      }
+      if(dead[i] || dead[j]) continue;
+      if(covers(j, i)){
+        if(same){ const between = rules.slice(i+1, j).some((_,k)=>{ const m = i+1+k; return ok(m) && rules[m].action!==rules[i].action && hits(m, i); });
+          if(!between) F.push({sev:'경고', type:'중복', rules:[i+1,j+1], msg:`#${i+1}(${rules[i].action})은 뒤 규칙 #${j+1}에 포함되고 동작이 같습니다. 사이에 반대 동작 규칙이 없어 지워도 결과가 같습니다.${jDef?' (기본 차단과 같은 결과 — 명시적 기록 목적이면 유지 가능)':''}`}); }
+        else if(!jDef) F.push({sev:'정보', type:'일반화', rules:[i+1,j+1], msg:`#${i+1}(${rules[i].action})은 뒤의 넓은 규칙 #${j+1}(${rules[j].action})의 예외입니다. 의도한 예외인지 확인하세요. 두 규칙의 순서가 바뀌면 섀도잉이 됩니다.`});
+        continue;
+      }
+      if(!same && !jDef && !isDefaultDeny(C[i], rules[i]) && hits(i, j))
+        F.push({sev:'경고', type:'상관', rules:[i+1,j+1], msg:`#${i+1}(${rules[i].action})과 #${j+1}(${rules[j].action})이 일부 겹칩니다. 겹치는 트래픽은 앞 규칙(#${i+1})이 처리하니 의도와 맞는지 확인하세요.`});
+    }
+  }
+  if(rules.length){ const l = rules.length-1; if(!(ok(l) && isDefaultDeny(C[l], rules[l]))) F.push({sev:'경고', type:'기본 차단 없음', rules:[rules.length], msg:'마지막 규칙이 any → any, any, 차단이 아닙니다. 암묵적 차단에 기대지 말고 명시적 기본 차단 규칙을 두세요.'}); }
+  else F.push({sev:'경고', type:'규칙 없음', rules:[], msg:'정책표가 비어 있어 모든 패킷이 암묵적으로 차단됩니다.'});
+  rules.forEach((r,i)=>{ if(ok(i) && r.action==='허용' && C[i].S.any && C[i].D.any) F.push({sev:'경고', type:'과도한 허용', rules:[i+1], msg:`#${i+1}(허용)은 출발지·목적지가 모두 any입니다.`}); });
+  rules.forEach((r,i)=>{ if(!String(r.desc||'').trim()) F.push({sev:'정보', type:'설명 없음', rules:[i+1], msg:`#${i+1}에 설명이 없습니다. 요청 근거를 남기세요.`}); });
+  const order = {'오류':0,'경고':1,'정보':2}; F.sort((a,b)=>order[a.sev]-order[b.sev] || (a.rules[0]||0)-(b.rules[0]||0));
+  return F;
+}
+
+/* 예제 (spec 2.1) */
+function defaultHosts(){ return [
+  {name:'외부 사용자', ip:'203.0.113.10'}, {name:'외부 스캐너', ip:'198.51.100.66'},
+  {name:'웹서버', ip:'10.10.10.10'}, {name:'메일서버', ip:'10.10.10.25'},
+  {name:'업무PC', ip:'192.168.1.10'}, {name:'DB서버', ip:'192.168.1.100'},
+  {name:'개발서버', ip:'172.16.0.10'}, {name:'운영관리서버', ip:'172.16.0.20'},
+]; }
+function baseRules(){ return [
+  {src:'인터넷', dst:'웹서버', proto:'TCP', port:'80,443', action:'허용', desc:'웹 서비스 공개'},
+  {src:'웹서버', dst:'DB서버', proto:'TCP', port:'3306', action:'허용', desc:'웹 → DB 조회'},
+  {src:'내부망', dst:'인터넷', proto:'TCP', port:'80,443', action:'허용', desc:'업무용 인터넷'},
+  {src:'운영관리서버', dst:'DMZ', proto:'TCP', port:'22', action:'허용', desc:'서버 관리(SSH)'},
+  {src:'any', dst:'any', proto:'any', port:'any', action:'차단', desc:'기본 차단'},
+]; }
+function practiceRules(){ return [
+  {src:'인터넷', dst:'웹서버', proto:'TCP', port:'80,443', action:'허용', desc:'웹 서비스 공개'},
+  {src:'인터넷', dst:'웹서버', proto:'TCP', port:'443', action:'허용', desc:'HTTPS 추가 요청'},
+  {src:'외부 스캐너', dst:'DMZ', proto:'any', port:'any', action:'차단', desc:'스캐너 차단'},
+  {src:'웹서버', dst:'DB서버', proto:'TCP', port:'3306', action:'허용', desc:'웹 → DB 조회'},
+  {src:'DMZ', dst:'내부망', proto:'TCP', port:'3306', action:'차단', desc:'DMZ → 내부 DB 차단'},
+  {src:'내부망', dst:'인터넷', proto:'TCP', port:'80,443', action:'허용', desc:'업무용 인터넷'},
+  {src:'업무PC', dst:'인터넷', proto:'TCP', port:'443', action:'차단', desc:'업무PC 외부 HTTPS 차단'},
+  {src:'any', dst:'any', proto:'any', port:'any', action:'차단', desc:'기본 차단'},
+]; }
+
+if(typeof module!=='undefined') module.exports = {evaluate, checkPolicy, baseRules, practiceRules, defaultHosts, zoneOf, ip2n};
+</script>
+
+<script id="ui">
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STORE = 'fw-policy-sim-v1';
+const FIELDS = {src:'출발지', dst:'목적지', proto:'프로토콜', port:'포트', action:'동작', desc:'설명'};
+const ZBOX = {'인터넷':{x:10,y:125,w:220,h:220,fill:'--z-net'}, 'DMZ':{x:270,y:10,w:220,h:140,fill:'--z-dmz'}, '내부망':{x:530,y:125,w:220,h:220,fill:'--z-in'}, '개발/운영망':{x:270,y:320,w:220,h:140,fill:'--z-dev'}};
+const FW = {x:380, y:235};
+
+let S = load() || {rules:baseRules(), hosts:defaultHosts(), history:[], log:[], who:''};
+let busy = false, lastFindings = null, editBefore = null;
+
+function load(){ try{ return JSON.parse(localStorage.getItem(STORE)); }catch(e){ return null; } }
+function save(){ try{ localStorage.setItem(STORE, JSON.stringify(S)); }catch(e){} }
+function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(()=>t.classList.remove('show'), 2200); }
+const now = () => { const d = new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().replace('T',' ').slice(0,19); };
+const ruleText = r => r ? `${r.src} → ${r.dst} ${r.proto}/${r.port} ${r.action}${r.desc?` (${r.desc})`:''}` : '';
+
+/* ---- 변경 이력 (spec 5장) ---- */
+function record(type, rule, before, after){
+  S.history.unshift({t:now(), user:$('#who').value.trim() || '(미입력)', type, rule:rule ?? '', before:before ?? '', after:after ?? '', reason:$('#why').value.trim(), snapshot:JSON.parse(JSON.stringify(S.rules))});
+  if(S.history.length>500) S.history.length = 500;
+  lastFindings = null; save(); renderHistory();
+}
+function renderHistory(){
+  $('#histCount').textContent = `${S.history.length}건`;
+  $('#history').innerHTML = `<tr><th>시각</th><th>작업자</th><th>유형</th><th>규칙</th><th>이전</th><th>이후</th><th>사유</th><th></th></tr>` + (S.history.map((h,i)=>`
+    <tr><td class="mono">${esc(h.t)}</td><td>${esc(h.user)}</td><td><b>${esc(h.type)}</b></td><td>${h.rule!==''?'#'+esc(h.rule):''}</td>
+      <td class="small">${esc(h.before)}</td><td class="small">${esc(h.after)}</td><td class="small">${esc(h.reason)}</td>
+      <td>${h.snapshot && h.type!=='정책점검' ? `<button data-restore="${i}" title="이 변경 직후의 정책표로 복원">복원</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="muted small">아직 기록이 없습니다. 정책을 바꾸면 자동으로 기록됩니다.</td></tr>');
+}
+
+/* ---- 구성도 ---- */
+function hostPos(){
+  const pos = {}; const byZone = {}; S.hosts.forEach(h=>{ const n = ip2n(h.ip); const z = n==null ? null : zoneOf(n); if(z) (byZone[z] ||= []).push(h); });
+  for(const [z, list] of Object.entries(byZone)){ const b = ZBOX[z]; const cols = 2;
+    list.forEach((h,i)=>{ const c = i%cols, r = Math.floor(i/cols); pos[h.name] = {x: b.x + 14 + c*(b.w-28)/cols + (b.w-28)/cols/2, y: b.y + 64 + r*42}; }); }
+  return pos;
+}
+function renderTopo(state={}){
+  const pos = hostPos(); const fwCls = state.fw || '';
+  let h = '';
+  for(const [z, b] of Object.entries(ZBOX)){
+    const cx = b.x + b.w/2, cy = b.y + b.h/2; const ex = z==='인터넷' ? b.x+b.w : z==='내부망' ? b.x : cx; const ey = z==='DMZ' ? b.y+b.h : z==='개발/운영망' ? b.y : cy;
+    h += `<line class="link" x1="${ex}" y1="${ey}" x2="${FW.x}" y2="${FW.y}"/>`;
+  }
+  for(const [z, b] of Object.entries(ZBOX)){
+    const zc = ZONES.find(x=>x.name===z);
+    h += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="10" style="fill:var(${b.fill});stroke:var(--line)"/><text class="zone-label" x="${b.x+10}" y="${b.y+20}">${z}</text><text class="zone-cidr" x="${b.x+10}" y="${b.y+34}">${zc ? zc.cidr : '그 밖의 모든 주소'}</text>`;
+  }
+  h += `<g class="fw ${fwCls}"><rect x="${FW.x-46}" y="${FW.y-24}" width="92" height="48" rx="8"/><text x="${FW.x}" y="${FW.y-3}" text-anchor="middle">방화벽</text><text x="${FW.x}" y="${FW.y+14}" text-anchor="middle" font-size="10" style="fill:var(--muted);font-weight:400">${S.rules.length}개 규칙</text></g>`;
+  for(const host of S.hosts){ const p = pos[host.name]; if(!p) continue;
+    const cls = state.src===host.name ? 'src' : state.dst===host.name ? 'dst' : '';
+    h += `<g class="host ${cls}" data-host="${esc(host.name)}" style="cursor:pointer"><rect x="${p.x-46}" y="${p.y-17}" width="92" height="34" rx="6"/><text x="${p.x}" y="${p.y-2}" text-anchor="middle">${esc(host.name)}</text><text class="ip" x="${p.x}" y="${p.y+11}" text-anchor="middle">${esc(host.ip)}</text><title>클릭: 출발지로 지정 · Shift+클릭: 목적지로 지정</title></g>`; }
+  if(state.pkt) h += `<circle class="pkt" cx="${state.pkt.x}" cy="${state.pkt.y}" r="8"/>`;
+  if(state.x) h += `<line class="xmark" x1="${FW.x-14}" y1="${FW.y-46}" x2="${FW.x+14}" y2="${FW.y-18}"/><line class="xmark" x1="${FW.x+14}" y1="${FW.y-46}" x2="${FW.x-14}" y2="${FW.y-18}"/>`;
+  $('#topo').innerHTML = h;
+}
+
+/* ---- 정책표 ---- */
+function renderRules(highlight){
+  const flagged = {}; (lastFindings||[]).forEach(f=>f.rules.forEach(n=>{ if(['섀도잉','중복','상관','입력 오류'].includes(f.type)) flagged[n] = (flagged[n]==='err' || f.sev==='오류') ? 'err' : 'warn'; }));
+  $('#addrTokens').innerHTML = ['any', ...ZONE_NAMES, ...S.hosts.map(h=>h.name)].map(t=>`<option value="${esc(t)}">`).join('');
+  $('#rules').innerHTML = `<tr><th>#</th><th>출발지</th><th>목적지</th><th>프로토콜</th><th>포트</th><th>동작</th><th>설명</th><th></th></tr>` + S.rules.map((r,i)=>{
+    const hl = highlight && highlight[i+1]; const cls = [hl ? 'ev-'+hl.cls : '', flagged[i+1]==='err' ? 'flag-err' : flagged[i+1] ? 'flag' : ''].join(' ');
+    return `<tr class="${cls}" data-row="${i+1}"><td><b>${i+1}</b>${hl && hl.why ? `<div class="why">${esc(hl.why)}</div>` : ''}</td>
+      <td><input list="addrTokens" data-r="${i}" data-f="src" value="${esc(r.src)}" style="min-width:110px"></td>
+      <td><input list="addrTokens" data-r="${i}" data-f="dst" value="${esc(r.dst)}" style="min-width:110px"></td>
+      <td><select data-r="${i}" data-f="proto" style="min-width:76px">${['TCP','UDP','ICMP','any'].map(p=>`<option ${r.proto===p?'selected':''}>${p}</option>`).join('')}</select></td>
+      <td><input data-r="${i}" data-f="port" value="${esc(r.port)}" style="min-width:70px"></td>
+      <td><select data-r="${i}" data-f="action" style="min-width:68px"><option ${r.action==='허용'?'selected':''}>허용</option><option ${r.action==='차단'?'selected':''}>차단</option></select></td>
+      <td><input data-r="${i}" data-f="desc" value="${esc(r.desc)}" style="min-width:110px"></td>
+      <td style="white-space:nowrap"><button data-mv="${i}" data-d="-1" title="위로">↑</button><button data-mv="${i}" data-d="1" title="아래로">↓</button><button data-del="${i}" title="삭제">✕</button></td></tr>`; }).join('');
+}
+function renderFindings(){
+  const box = $('#findings'); if(!lastFindings){ box.innerHTML = ''; return; }
+  const cnt = s => lastFindings.filter(f=>f.sev===s).length;
+  box.innerHTML = `<div style="margin-bottom:6px"><b>정책점검 결과</b> — <span class="badge sev-오류">오류 ${cnt('오류')}</span> <span class="badge sev-경고">경고 ${cnt('경고')}</span> <span class="badge sev-정보">정보 ${cnt('정보')}</span></div>` +
+    (lastFindings.length ? `<ul class="findings small" style="padding-left:18px;margin:0">${lastFindings.map(f=>`<li><span class="badge sev-${f.sev}">${f.sev}</span> <b>${f.type}</b> ${esc(f.msg)}</li>`).join('')}</ul>` : '<div class="small" style="color:var(--allow)">문제를 찾지 못했습니다.</div>') +
+    `<div class="note">유형 정의는 Al-Shaer & Hamed의 방화벽 정책 이상 분류(섀도잉·중복·일반화·상관)를 따릅니다. 여러 규칙이 합쳐서 가리는 경우는 판단하지 않습니다.</div>`;
+}
+
+/* ---- 호스트 ---- */
+function renderHosts(){
+  $('#hosts').innerHTML = `<tr><th>이름</th><th>IP</th><th>구역</th><th></th></tr>` + S.hosts.map((h,i)=>{ const n = ip2n(h.ip);
+    return `<tr><td><input data-h="${i}" data-f="name" value="${esc(h.name)}"></td><td><input data-h="${i}" data-f="ip" value="${esc(h.ip)}" class="mono ${n==null?'tok-bad':''}"></td><td class="small">${n==null?'<span style="color:var(--deny)">IP 오류</span>':zoneOf(n)}</td><td><button data-hdel="${i}">✕</button></td></tr>`; }).join('');
+  const opts = S.hosts.map(h=>`<option value="${esc(h.name)}">${esc(h.name)} (${esc(h.ip)})</option>`).join('') + '<option value="">직접 입력</option>';
+  for(const id of ['#pSrc','#pDst']){ const el = $(id); const cur = el.value; el.innerHTML = opts; if([...el.options].some(o=>o.value===cur)) el.value = cur; }
+  syncIp('#pSrc','#pSrcIp'); syncIp('#pDst','#pDstIp');
+}
+function syncIp(sel, inp){ const h = S.hosts.find(h=>h.name===$(sel).value); if(h) $(inp).value = h.ip; }
+
+/* ---- 전송 기록 ---- */
+function renderLog(){
+  $('#sendLog').innerHTML = `<tr><th>시각</th><th>출발지</th><th>목적지</th><th>서비스</th><th>결과</th><th>규칙</th></tr>` + (S.log.slice(0,30).map(l=>`
+    <tr><td class="mono">${esc(l.t.slice(11))}</td><td>${esc(l.src)}<div class="small muted mono">${esc(l.srcIp)} · ${esc(l.srcZone)}</div></td><td>${esc(l.dst)}<div class="small muted mono">${esc(l.dstIp)} · ${esc(l.dstZone)}</div></td>
+      <td class="mono">${esc(l.proto)}${l.proto==='ICMP'?'':'/'+esc(l.port)}</td><td><span class="badge b-${l.action==='허용'?'allow':'deny'}">${esc(l.action)}</span></td><td>${l.matched?'#'+l.matched:'암묵적 차단'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted small">아직 보낸 패킷이 없습니다.</td></tr>');
+}
+
+/* ---- 애니메이션 (spec 3장) ---- */
+const sleep = ms => new Promise(r=>setTimeout(r, ms));
+async function move(from, to, ms, base){ const t0 = Date.now(); return new Promise(res=>{ const step = ()=>{ const k = Math.min(1, (Date.now()-t0)/ms); const e = k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2;
+  renderTopo({...base, pkt:{x:from.x+(to.x-from.x)*e, y:from.y+(to.y-from.y)*e}}); if(k<1) setTimeout(step, 16); else res(); }; step(); }); }
+function endpointPos(name, ip){ const pos = hostPos(); if(pos[name]) return pos[name]; const n = ip2n(ip); const b = ZBOX[n==null ? '인터넷' : zoneOf(n)]; return {x:b.x+b.w/2, y:b.y+b.h-20}; }
+async function send(){
+  if(busy) return; const srcIp = $('#pSrcIp').value.trim(), dstIp = $('#pDstIp').value.trim();
+  if(ip2n(srcIp)==null || ip2n(dstIp)==null) return toast('출발지·목적지 IP를 확인하세요');
+  const proto = $('#pProto').value, port = +$('#pPort').value;
+  if(proto!=='ICMP' && !(port>=0 && port<=65535)) return toast('포트는 0~65535입니다');
+  const srcName = $('#pSrc').value || srcIp, dstName = $('#pDst').value || dstIp;
+  const res = evaluate(S.rules, S.hosts, {srcIp, dstIp, proto, port}); const sp = +$('#pSpeed').value;
+  busy = true; $('#bSend').disabled = true; $('#result').className = 'result'; $('#result').textContent = '패킷이 방화벽으로 가는 중…';
+  const base = {src:srcName, dst:dstName}; const a = endpointPos(srcName, srcIp), b = endpointPos(dstName, dstIp);
+  await move(a, FW, 700*sp, base);
+  const hl = {};
+  for(const st of res.steps){
+    hl[st.no] = {cls:'scan'}; renderRules(hl); $('#result').textContent = `#${st.no} 규칙과 비교하는 중…`; await sleep(320*sp);
+    hl[st.no] = st.ok ? {cls:'hit-'+(S.rules[st.no-1].action==='허용'?'allow':'deny'), why:'일치'} : {cls:'miss', why:st.why.join('·')+' 불일치'}; renderRules(hl); await sleep(120*sp);
+  }
+  const allow = res.action==='허용';
+  if(allow){ renderTopo({...base, fw:'allow', pkt:FW}); await move(FW, b, 700*sp, {...base, fw:'allow'}); }
+  else { renderTopo({...base, fw:'deny', pkt:FW, x:true}); }
+  const txt = res.implicit ? `일치하는 규칙 없음 → 암묵적 차단` : `규칙 #${res.matched}에 걸려 ${res.action}`;
+  $('#result').className = 'result ' + (allow ? 'allow' : 'deny');
+  $('#result').innerHTML = `${allow?'✔':'✕'} ${esc(txt)} <span class="small" style="font-weight:400">— ${esc(srcName)}(${res.srcZone}) → ${esc(dstName)}(${res.dstZone}) ${proto}${proto==='ICMP'?'':'/'+port}${res.matched?` · ${esc(ruleText(S.rules[res.matched-1]))}`:''}</span>`;
+  S.log.unshift({t:now(), src:srcName, dst:dstName, srcIp, dstIp, srcZone:res.srcZone, dstZone:res.dstZone, proto, port, action:res.action, matched:res.matched}); if(S.log.length>200) S.log.length = 200;
+  save(); renderLog(); busy = false; $('#bSend').disabled = false;
+  setTimeout(()=>{ if(!busy){ renderRules(); } }, 2500*sp);
+}
+
+/* ---- 이벤트 ---- */
+function loadRules(rules, label){ const before = `${S.rules.length}개 규칙`; S.rules = rules; record(label, '', before, `${rules.length}개 규칙`); renderAll(); toast(label+'를 불러왔습니다'); }
+function renderAll(){ renderTopo(); renderRules(); renderFindings(); renderHosts(); renderLog(); renderHistory(); }
+function init(){
+  $('#who').value = S.who || ''; $('#who').onchange = e=>{ S.who = e.target.value; save(); };
+  $('#bBase').onclick = ()=>loadRules(baseRules(), '기본 예제(5행)');
+  $('#bPractice').onclick = ()=>loadRules(practiceRules(), '점검 연습 예제(8행)');
+  $('#bReset').onclick = ()=>{ S = {rules:baseRules(), hosts:defaultHosts(), history:[], log:[], who:S.who}; lastFindings = null; save(); renderAll(); toast('정책·호스트·이력·전송 기록을 초기화했습니다'); };
+  $('#bSend').onclick = send;
+  $('#pSrc').onchange = ()=>syncIp('#pSrc','#pSrcIp'); $('#pDst').onchange = ()=>syncIp('#pDst','#pDstIp');
+  $('#pSrcIp').oninput = ()=>{ $('#pSrc').value = ''; }; $('#pDstIp').oninput = ()=>{ $('#pDst').value = ''; };
+  document.querySelectorAll('[data-q]').forEach(b=>b.onclick = ()=>{ const [s,d,p,port] = b.dataset.q.split('|'); $('#pSrc').value = s; $('#pDst').value = d; $('#pProto').value = p; $('#pPort').value = port; syncIp('#pSrc','#pSrcIp'); syncIp('#pDst','#pDstIp'); send(); });
+  $('#topo').addEventListener('click', e=>{ const g = e.target.closest('[data-host]'); if(!g) return; const sel = e.shiftKey ? '#pDst' : '#pSrc'; $(sel).value = g.dataset.host; syncIp(sel, sel+'Ip'); renderTopo({src:$('#pSrc').value, dst:$('#pDst').value}); });
+  const rt = $('#rules');
+  rt.addEventListener('focusin', e=>{ if(e.target.dataset.r!=null) editBefore = e.target.value; });
+  rt.addEventListener('change', e=>{ const t = e.target; if(t.dataset.r==null) return; const i = +t.dataset.r, f = t.dataset.f; const before = f==='proto'||f==='action' ? S.rules[i][f] : (editBefore ?? S.rules[i][f]);
+    if(String(before)===t.value) return; S.rules[i][f] = t.value; record('수정', i+1, `${FIELDS[f]}: ${before}`, `${FIELDS[f]}: ${t.value}`); editBefore = t.value; renderTopo(); renderRules(); renderFindings(); });
+  rt.addEventListener('click', e=>{ const t = e.target;
+    if(t.dataset.mv!=null){ const i = +t.dataset.mv, j = i + +t.dataset.d; if(j<0 || j>=S.rules.length) return; [S.rules[i], S.rules[j]] = [S.rules[j], S.rules[i]]; record('순서 변경', j+1, `#${i+1}: ${ruleText(S.rules[j])}`, `#${j+1}로 이동`); renderRules(); renderFindings(); }
+    if(t.dataset.del!=null){ const i = +t.dataset.del; const [r] = S.rules.splice(i,1); record('삭제', i+1, ruleText(r), ''); renderTopo(); renderRules(); renderFindings(); } });
+  $('#bAddRule').onclick = ()=>{ const last = S.rules[S.rules.length-1]; const isDef = last && /^any$/i.test(last.src) && /^any$/i.test(last.dst) && last.action==='차단'; const at = isDef ? S.rules.length-1 : S.rules.length;
+    const r = {src:'인터넷', dst:'웹서버', proto:'TCP', port:'443', action:'허용', desc:''}; S.rules.splice(at, 0, r); record('추가', at+1, '', ruleText(r)); renderTopo(); renderRules(); renderFindings(); };
+  $('#bCheck').onclick = ()=>{ lastFindings = checkPolicy(S.rules, S.hosts); const c = s => lastFindings.filter(f=>f.sev===s).length;
+    const keep = lastFindings; record('정책점검', '', `${S.rules.length}개 규칙 점검`, `오류 ${c('오류')} · 경고 ${c('경고')} · 정보 ${c('정보')}`); lastFindings = keep; renderRules(); renderFindings(); };
+  $('#history').addEventListener('click', e=>{ const i = e.target.dataset.restore; if(i==null) return; const h = S.history[+i]; const before = `${S.rules.length}개 규칙`; S.rules = JSON.parse(JSON.stringify(h.snapshot)); record('복원', '', before, `${h.t} 시점 (${S.rules.length}개 규칙)`); renderTopo(); renderRules(); renderFindings(); toast(`${h.t} 시점으로 복원했습니다`); });
+  $('#hosts').addEventListener('change', e=>{ const t = e.target; if(t.dataset.h==null) return; const h = S.hosts[+t.dataset.h]; const f = t.dataset.f; const v = t.value.trim();
+    if(f==='name'){ if(!v || S.hosts.some(x=>x!==h && x.name===v)){ toast('이름이 비었거나 이미 있습니다'); t.value = h.name; return; } S.rules.forEach(r=>['src','dst'].forEach(k=>{ r[k] = r[k].split(',').map(x=>x.trim()===h.name ? v : x.trim()).join(', '); })); }
+    h[f] = v; save(); renderAll(); });
+  $('#hosts').addEventListener('click', e=>{ const i = e.target.dataset.hdel; if(i==null) return; S.hosts.splice(+i,1); save(); renderAll(); });
+  $('#bAddHost').onclick = ()=>{ let n = 1; while(S.hosts.some(h=>h.name==='호스트'+n)) n++; S.hosts.push({name:'호스트'+n, ip:'192.168.1.'+(20+n)}); save(); renderAll(); };
+  const dl = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500); };
+  const cell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
+  $('#bHistCsv').onclick = ()=>{ if(!S.history.length) return toast('이력이 없습니다'); dl(`정책변경이력_${now().slice(0,10)}.csv`, '﻿' + [['시각','작업자','유형','규칙','이전','이후','사유'], ...S.history.map(h=>[h.t,h.user,h.type,h.rule,h.before,h.after,h.reason])].map(r=>r.map(cell).join(',')).join('\r\n'), 'text/csv'); };
+  $('#bHistJson').onclick = ()=>{ if(!S.history.length) return toast('이력이 없습니다'); dl(`정책변경이력_${now().slice(0,10)}.json`, JSON.stringify({exportedAt:new Date().toISOString(), currentRules:S.rules, history:S.history}, null, 2), 'application/json'); };
+  renderAll();
+}
+init();
+</script>
+</body>
+</html>
